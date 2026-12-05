@@ -108,7 +108,7 @@ rtl/
         generate_and_run_stress_tests.py   Randomized RTL trial generator and runner
 ```
 
-`run_trie.py` and `confidence_controller.py` implement mechanisms that were evaluated and are not part of the architecture described above; they are retained in the repository for completeness but are not used by the RTL.
+`run_trie.py` and `confidence_controller.py` implement mechanisms that were evaluated and are not part of the architecture described above; they are retained in the repository for completeness but are not used by the RTL. Sakoe-Chiba banding was investigated the same way (see `docs/action_plan.md`) but, given the area cost it would require, was decided against; its reference implementation has been removed rather than kept around unmaintained.
 
 ## Reproducing Results
 
