@@ -1,0 +1,48 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python:
+    name: Python (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff
+
+      - name: Run ruff
+        run: ruff check model rtl/tools rtl/stress --exclude model/venv --select F
+
+  verilog:
+    name: Verilog (iverilog -Wall)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Elaborate run_encoder
+        working-directory: rtl
+        run: iverilog -Wall -t null src/run_encoder.v tb/run_encoder_tb.v
+
+      - name: Elaborate dtw_array
+        working-directory: rtl
+        run: iverilog -Wall -t null src/dtw_pe.v src/dtw_array.v tb/dtw_array_tb.v
+
+      - name: Elaborate run_sequencer
+        working-directory: rtl
+        run: iverilog -Wall -t null src/dtw_pe.v src/dtw_array.v src/run_sequencer.v tb/run_sequencer_tb.v

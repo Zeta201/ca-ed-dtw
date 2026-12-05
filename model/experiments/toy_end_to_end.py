@@ -22,7 +22,7 @@ import numpy as np
 import swavelet
 
 from run_encoder import encode_all_channels, runs_to_dense, compression_ratio
-from run_dtw import dense_dtw, subsequence_dtw
+from run_dtw import subsequence_dtw
 from run_trie import RunPrefixTrie
 from confidence_controller import ConfidenceAdaptiveController
 
@@ -74,7 +74,7 @@ def main():
     cost_coarse, end_coarse = subsequence_dtw(levels_coarse, template_levels)
     print(f"  full-res:  cost={cost_full:.3f}  match ends at frame {end_full}")
     print(f"  delta=3:   cost={cost_coarse:.3f}  match ends at frame {end_coarse}")
-    print(f"  (expect similar cost and end-position -- confirms run-merging didn't break the match)")
+    print("  (expect similar cost and end-position -- confirms run-merging didn't break the match)")
 
     print()
     print("=== Trie sharing, toy template bank (3 templates, channel 0 run values) ===")

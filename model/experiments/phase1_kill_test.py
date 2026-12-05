@@ -29,7 +29,7 @@ from scipy.signal import decimate
 
 import swavelet
 from run_encoder import encode_all_channels, runs_to_dense, compression_ratio
-from run_dtw import dense_dtw, subsequence_dtw
+from run_dtw import subsequence_dtw
 from run_trie import RunPrefixTrie
 from confidence_controller import ConfidenceAdaptiveController
 
