@@ -66,8 +66,12 @@ All results below are measured directly from RTL simulation or gate-level synthe
 | Detector logic overhead per PE | 84 cells, 0 flip-flops (approximately 11.5% combinational increase) |
 | Array-level 40-input AND reduction | 39 cells, 0 flip-flops |
 | Early-exit sequencer overhead | 8 cells, 0 flip-flops, relative to a run-aware sequencer without early exit |
+| Per-register write suppression: `cost_reg` writes suppressed | 40.0% (of 12,358 valid-PE-cycles within the 452 driven cycles) |
+| Per-register write suppression: `diag_reg` writes suppressed | 41.9% |
+| Per-register write suppression: `x_out` writes suppressed | 68.9% |
+| Write-suppression synthesis overhead per PE | 78 cells, 0 flip-flops (≈9.6% combinational increase over the 813-cell detector-equipped PE) |
 
-The real-audio evaluation uses one 1-second Speech Commands recording processed through the spiking wavelet front end described above. The driven-cycle reduction (45.2%) is a measurement of array activity, specifically the number of cycles in which the matching array's registers were updated with a new input value, compared against the number of frames in the uncompressed dense input. It is not a measurement of wall-clock latency, total system throughput, or power. The synthesis figures are gate-level cell and flip-flop counts from the open-source Yosys synthesis flow, mapped to a generic cell library, and do not represent a specific foundry process; no technology-specific timing closure or power measurement has been performed, since no licensed standard-cell library or static timing analysis tool was available during this work.
+The real-audio evaluation uses one 1-second Speech Commands recording processed through the spiking wavelet front end described above. The driven-cycle reduction (45.2%) is a measurement of array activity, specifically the number of cycles in which the matching array's registers were updated with a new input value, compared against the number of frames in the uncompressed dense input. It is not a measurement of wall-clock latency, total system throughput, or power. The write-suppression percentages are a measurement of how often an already-enabled register write turns out to be a no-op (new value equals the value already held), measured directly from RTL simulation (`rtl/tb/write_suppression_tb.v`) rather than estimated; they are an *opportunity rate*, not a measured power reduction -- realizing a power benefit from them depends on toggle-activity-aware simulation or a power-aware synthesis flow, neither of which has been run. The synthesis figures are gate-level cell and flip-flop counts from the open-source Yosys synthesis flow, mapped to a generic cell library, and do not represent a specific foundry process; no technology-specific timing closure or power measurement has been performed, since no licensed standard-cell library or static timing analysis tool was available during this work.
 
 ## Correctness and Verification
 
@@ -90,6 +94,7 @@ model/
     run_length_dtw.py          Closed-form DTW computed directly on run-length data
     run_trie.py                Exploratory mechanism, not part of the core architecture
     confidence_controller.py   Exploratory mechanism, not part of the core architecture
+    pe_write_suppression.py    Per-register write-suppression reference, implemented in rtl/src/dtw_pe.v
     experiments/               Exploratory and evaluation scripts
     requirements.txt           Python dependencies
 
@@ -99,7 +104,7 @@ rtl/
         dtw_pe.v               Single DTW processing element, with convergence detector
         dtw_array.v            Systolic array of PEs, with array-wide fixed-point detection
         run_sequencer.v        Run-driven input sequencer with early termination
-    tb/                        Verilog testbenches, one per source module
+    tb/                        Verilog testbenches, one per source module, plus write_suppression_tb.v
     fixtures/                  Real-audio-derived test vectors used by the testbenches
     tools/
         generate_test_vectors.py   Regenerates fixtures from raw audio
@@ -108,7 +113,7 @@ rtl/
         generate_and_run_stress_tests.py   Randomized RTL trial generator and runner
 ```
 
-`run_trie.py` and `confidence_controller.py` implement mechanisms that were evaluated and are not part of the architecture described above; they are retained in the repository for completeness but are not used by the RTL. Sakoe-Chiba banding was investigated the same way (see `docs/action_plan.md`) but, given the area cost it would require, was decided against; its reference implementation has been removed rather than kept around unmaintained.
+`run_trie.py` and `confidence_controller.py` implement mechanisms that were evaluated and are not part of the architecture described above; they are retained in the repository for completeness but are not used by the RTL. `pe_write_suppression.py` was validated the same way and, unlike those two, was carried into the RTL: `dtw_pe.v` now suppresses a register write whenever the value about to be written already equals the value held, decided independently per register on every cycle (see Experimental Results above and `docs/action_plan.md` for the full derivation, including two stronger designs that were tried first and disproven by testing). Sakoe-Chiba banding was investigated the same way (see `docs/action_plan.md`) but, given the area cost it would require, was decided against; its reference implementation has been removed rather than kept around unmaintained.
 
 ## Reproducing Results
 
@@ -146,6 +151,7 @@ cd rtl
 iverilog -o /tmp/sim.out src/run_encoder.v tb/run_encoder_tb.v && vvp /tmp/sim.out
 iverilog -o /tmp/sim.out src/dtw_pe.v src/dtw_array.v tb/dtw_array_tb.v && vvp /tmp/sim.out
 iverilog -o /tmp/sim.out src/dtw_pe.v src/dtw_array.v src/run_sequencer.v tb/run_sequencer_tb.v && vvp /tmp/sim.out
+iverilog -o /tmp/sim.out src/dtw_pe.v src/dtw_array.v src/run_sequencer.v tb/write_suppression_tb.v && vvp /tmp/sim.out
 ```
 
 ### Randomized RTL trials
@@ -162,12 +168,15 @@ Requires Yosys:
 ```
 cd rtl
 yosys -p "read_verilog synth_experiments/dtw_pe_baseline.v; synth -top dtw_pe_baseline; stat"
+yosys -p "read_verilog synth_experiments/dtw_pe_pre_write_suppression.v; synth -top dtw_pe_pre_write_suppression; stat"
 yosys -p "read_verilog src/dtw_pe.v; synth -top dtw_pe; stat"
 ```
 
+The first two commands isolate the convergence detector's own overhead (`dtw_pe_baseline.v` has neither the detector nor write suppression; `dtw_pe_pre_write_suppression.v` has the detector but not write suppression). The last is today's `dtw_pe.v`, with both.
+
 ## Limitations
 
-The architecture has been evaluated on one real audio recording and on randomized synthetic data; evaluation across a larger and more diverse audio dataset has not yet been performed. Technology-specific timing closure and power measurement have not been performed; the synthesis results reported above are gate-level cell counts from a generic, non-technology-mapped synthesis flow. The measured driven-cycle reduction is a reduction in array activity, not an established reduction in energy or power; realizing an energy benefit from the reported cycle reduction depends on clock-gating behavior that has not yet been confirmed in either the RTL or a target synthesis flow. The worst-case number of cycles before the array reaches a fixed point is not bounded for adversarial input; the mechanism falls back to executing a run's full length in that case, preserving correctness but not guaranteeing a speedup.
+The architecture has been evaluated on one real audio recording and on randomized synthetic data; evaluation across a larger and more diverse audio dataset has not yet been performed. Technology-specific timing closure and power measurement have not been performed; the synthesis results reported above are gate-level cell counts from a generic, non-technology-mapped synthesis flow. The measured driven-cycle reduction is a reduction in array activity, not an established reduction in energy or power; realizing an energy benefit from the reported cycle reduction depends on clock-gating behavior that has not yet been confirmed in either the RTL or a target synthesis flow. The worst-case number of cycles before the array reaches a fixed point is not bounded for adversarial input; the mechanism falls back to executing a run's full length in that case, preserving correctness but not guaranteeing a speedup. The per-register write-suppression figures (40.0%/41.9%/68.9%) are measured no-op-write opportunity rates from RTL simulation, not a measured power reduction; as with the driven-cycle reduction above, realizing a power benefit depends on clock-gating behavior (explicit integrated-clock-gating cells or synthesis inferring them from the narrowed write-enables) that has not been confirmed in a target synthesis flow.
 
 ## License
 

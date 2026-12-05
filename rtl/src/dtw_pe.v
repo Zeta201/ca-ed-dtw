@@ -59,6 +59,10 @@ module dtw_pe #(
 
     assign stable = valid_in && (new_cost == cost_reg);
 
+    wire cost_noop = (new_cost == cost_reg);
+    wire diag_noop = (left_val == diag_reg);
+    wire x_noop    = (x_in == x_out);
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             cost_reg  <= INF;
@@ -67,11 +71,9 @@ module dtw_pe #(
             valid_out <= 1'b0;
         end else begin
             valid_out <= valid_in;
-            if (valid_in) begin
-                diag_reg <= left_val;
-                cost_reg <= new_cost;
-                x_out    <= x_in;
-            end
+            if (valid_in && !cost_noop) cost_reg <= new_cost;
+            if (valid_in && !diag_noop) diag_reg <= left_val;
+            if (valid_in && !x_noop)    x_out    <= x_in;
         end
     end
 
