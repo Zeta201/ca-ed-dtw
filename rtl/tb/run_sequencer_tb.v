@@ -1,6 +1,19 @@
-// Testbench proving run_sequencer.v's early-exit optimization preserves exact
-// correctness, by running a dense reference array (no early exit) alongside
-// a run-driven array (early exit via run_sequencer) on the same real audio.
+// Copyright 2026 Dinitha Wijewardhana
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Proves run_sequencer.v's early-exit optimization preserves exact correctness
+// by running a dense reference array alongside a run-driven array on the same real audio.
 
 `timescale 1ns/1ps
 
@@ -15,12 +28,10 @@ module run_sequencer_tb;
 
     reg clk, rst_n;
 
-    // Shared template loading
     reg load_template;
     reg [$clog2(NUM_PES)-1:0] load_index;
     reg signed [VALUE_WIDTH-1:0] load_value;
 
-    // Dense reference array
     reg dense_sample_valid;
     reg signed [VALUE_WIDTH-1:0] dense_x_in;
     wire [COST_WIDTH-1:0] dense_final_cost;
@@ -35,7 +46,6 @@ module run_sequencer_tb;
         .all_settled(dense_all_settled_unused)
     );
 
-    // Run-driven array and sequencer
     reg  seq_run_valid;
     reg  signed [VALUE_WIDTH-1:0] seq_run_value;
     reg  [LENGTH_WIDTH-1:0] seq_run_length;
@@ -119,8 +129,6 @@ module run_sequencer_tb;
         end
         @(negedge clk); load_template = 0; @(posedge clk); #1;
 
-        // Feed each run to the sequencer and drive the dense array for the same run's
-        // original frame count, so both arrays stay in sync at each checkpoint.
         for (r = 0; r < NUM_RUNS; r = r + 1) begin
             scan_ok = $fscanf(runs_file, "%d %d", run_v, run_l);
 
@@ -131,12 +139,10 @@ module run_sequencer_tb;
             @(posedge clk); #1;
             seq_run_valid = 0;
 
-            // Feed dense reference frames while counting run-side driven cycles via cycle_pulse.
             for (i = 0; i < run_l; i = i + 1) begin
                 feed_one_dense_frame;
                 if (seq_cycle_pulse) total_driven_cycles = total_driven_cycles + 1;
             end
-            // Let the sequencer finish; extra cycles are harmless if it already stopped.
             while (seq_run_busy) begin
                 @(negedge clk); @(posedge clk); #1;
                 if (seq_cycle_pulse) total_driven_cycles = total_driven_cycles + 1;
@@ -144,8 +150,6 @@ module run_sequencer_tb;
 
             dense_sample_valid = 0;
 
-            // Compare internal cost_chain registers directly, not pipelined outputs,
-            // to sidestep pipeline-latency bookkeeping.
             n_checkpoints = n_checkpoints + 1;
             for (i = 0; i < NUM_PES; i = i + 1) begin
                 if (array_dense.cost_chain[i] !== array_runs.cost_chain[i]) begin

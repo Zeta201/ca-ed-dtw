@@ -1,5 +1,19 @@
-// Testbench for dtw_array.v, checking every cycle's final_cost and
-// best_cost_so_far against a Python-computed reference trace on real data.
+// Copyright 2026 Dinitha Wijewardhana
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Verifies dtw_array.v by checking every cycle's final_cost and best_cost_so_far
+// against a Python-computed reference trace on real data.
 
 `timescale 1ns/1ps
 
@@ -59,7 +73,6 @@ module dtw_array_tb;
             $finish;
         end
 
-        // Pre-load stream and expected trace so comparisons can be shifted by pipeline latency below.
         for (i = 0; i < STREAM_LEN; i = i + 1) begin
             scan_ok = $fscanf(stream_file, "%d", stream_mem[i]);
             scan_ok = $fscanf(exp_file, "%d %d", exp_final_val, exp_best_val);
@@ -84,7 +97,6 @@ module dtw_array_tb;
         load_template = 0;
         @(posedge clk); #1;
 
-        // Drive STREAM_LEN samples, then NUM_PES-1 drain cycles so the last samples finish propagating.
         for (t = 0; t < STREAM_LEN + NUM_PES - 1; t = t + 1) begin
             @(negedge clk);
             if (t < STREAM_LEN) begin
@@ -95,7 +107,6 @@ module dtw_array_tb;
             end
             @(posedge clk); #1;
 
-            // The sample fed at time (t - (NUM_PES-1)) has its result visible now.
             if (t >= NUM_PES - 1) begin
                 i = t - (NUM_PES - 1);
                 n_checked = n_checked + 1;
@@ -103,7 +114,6 @@ module dtw_array_tb;
                     $display("FAIL input-index %0d (cycle %0d): final_cost=%0d expected=%0d", i, t, final_cost, exp_final_mem[i]);
                     n_mismatches = n_mismatches + 1;
                 end
-                // best_cost_so_far lags final_cost by one cycle, so compare it one input-index behind.
                 if (i >= 1 && best_cost_so_far !== exp_best_mem[i-1]) begin
                     $display("FAIL input-index %0d (cycle %0d): best_cost_so_far=%0d expected=%0d", i, t, best_cost_so_far, exp_best_mem[i-1]);
                     n_mismatches = n_mismatches + 1;
@@ -111,7 +121,6 @@ module dtw_array_tb;
             end
         end
 
-        // One extra cycle lets best_cost_so_far catch up to the final input index.
         @(negedge clk); sample_valid = 0; @(posedge clk); #1;
         if (best_cost_so_far !== exp_best_mem[STREAM_LEN-1]) begin
             $display("FAIL final best_cost_so_far=%0d expected=%0d", best_cost_so_far, exp_best_mem[STREAM_LEN-1]);

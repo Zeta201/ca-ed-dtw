@@ -1,5 +1,19 @@
-"""Confidence-adaptive run-merging controller that varies delta in real time
-based on how close the current partial match is to any template."""
+# Copyright 2026 Dinitha Wijewardhana
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Implements a confidence-adaptive controller that varies the run-merging
+delta in real time based on how close the current partial match is to any template."""
 
 import numpy as np
 
@@ -23,18 +37,15 @@ class ConfidenceAdaptiveController:
 def self_test():
     ctrl = ConfidenceAdaptiveController(delta_min=0, delta_max=8, rejection_threshold=50.0)
 
-    # Hopeless match maps to confidence 0, the coarsest delta.
     assert ctrl.confidence(60.0) == 0.0
     assert ctrl.delta_for(60.0) == 8
 
-    # Perfect partial match maps to confidence 1, the finest delta.
     assert ctrl.confidence(0.0) == 1.0
     assert ctrl.delta_for(0.0) == 0
 
     assert abs(ctrl.confidence(25.0) - 0.5) < 1e-9
     assert abs(ctrl.delta_for(25.0) - 4.0) < 1e-9
 
-    # Better (lower) cost must never yield a coarser delta.
     costs = np.linspace(0, 60, 50)
     deltas = [ctrl.delta_for(c) for c in costs]
     assert all(deltas[i] <= deltas[i + 1] + 1e-9 for i in range(len(deltas) - 1)), (

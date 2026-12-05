@@ -1,4 +1,18 @@
-"""Exact run-length-aware DTW, computed by sweeping over run-pairs instead of
+# Copyright 2026 Dinitha Wijewardhana
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Computes exact run-length-aware DTW by sweeping over run-pairs instead of
 frame-pairs. Produces the same cost as dense_dtw and is validated against it
 via randomized testing."""
 
@@ -8,23 +22,18 @@ from run_dtw import dense_dtw
 
 
 def run_length_dtw(x_runs, y_runs, dist=lambda a, b: abs(a - b)):
-    """Exact DTW cost between run-length encoded sequences (x_runs, y_runs),
-    equivalent to dense_dtw on the expanded sequences. Global alignment."""
-    # Each block boundary still costs O(block size), not the O(1)-per-cell
-    # closed form the published AWarp/Froese algorithm achieves.
+    """Computes the exact DTW cost between run-length encoded sequences (x_runs, y_runs),
+    equivalent to dense_dtw on the expanded sequences, using global alignment."""
     if len(x_runs) == 0 or len(y_runs) == 0:
         return 0.0
 
     total_w = sum(length for _, length in y_runs)
 
-    # row_above[j] = D at the top of the current row-block. Global alignment means
-    # D[0,0]=0 and D[0,j>0]=inf, since no x frames have been consumed yet.
     row_above = np.full(total_w + 1, np.inf)
     row_above[0] = 0.0
 
     i_offset = 0
     for (xval, xlen) in x_runs:
-        # current_left[a] = D[i_offset + a, 0], zero only at the very first row-block.
         current_left = np.full(xlen + 1, np.inf)
         if i_offset == 0:
             current_left[0] = 0.0
@@ -35,8 +44,6 @@ def run_length_dtw(x_runs, y_runs, dist=lambda a, b: abs(a - b)):
             d = dist(xval, yval)
             top = row_above[j_offset:j_offset + ylen + 1]
 
-            # right_col[0] (a=0) reuses the known boundary top[ylen] directly, since the
-            # min-formula below would double-count an edge and give a wrong, too-low cost.
             right_col = np.empty(xlen + 1)
             right_col[0] = top[ylen]
             for a in range(1, xlen + 1):
@@ -46,7 +53,6 @@ def run_length_dtw(x_runs, y_runs, dist=lambda a, b: abs(a - b)):
                 via_top = np.min(top + d * np.maximum(a, ylen - k2))
                 right_col[a] = min(via_left, via_top)
 
-            # bottom_row[0] (b=0) mirrors right_col[0], reusing the known boundary value.
             bottom_row = np.empty(ylen + 1)
             bottom_row[0] = current_left[xlen]
             for b in range(1, ylen + 1):

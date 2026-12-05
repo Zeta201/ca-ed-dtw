@@ -1,69 +1,118 @@
-# Run Length Aware Elastic Matching Accelerator
+# CA-ED-DTW: Convergence-Aware Event-Driven Dynamic Time Warping
 
-This repository holds an ongoing hardware research project aimed at a publication in a top tier hardware architecture journal. The project proposes and verifies a new accelerator mechanism for keyword spotting hardware. A reader who has never seen this project before should be able to understand the whole story and the current state of the work from this one file.
+## Overview
 
-## What problem this project solves
+CA-ED-DTW is a hardware architecture for elastic time-series matching that eliminates redundant recurrence computation when its input contains temporally repeated feature frames. It targets keyword-spotting (KWS) accelerators built on spiking audio front ends, where the input stream is naturally piecewise-constant: a spiking encoder emits a new feature value only when the underlying signal changes, so long stretches of silence or steady sound arrive as a single repeated value.
 
-Every existing keyword spotting chip, including recent spiking front end designs such as EchoChat, processes audio at a fixed rate. The matching circuit runs once per frame whether or not anything in the audio actually changed in that frame. During silence or a steady held sound, which is most of real speech, the circuit is doing work that produces no new information at all.
+The architecture combines run-length encoding of the input stream with a systolic Dynamic Time Warping (DTW) matching array, and adds a new mechanism on top of both: a distributed, array-wide convergence detector that proves, cycle by cycle, when the array's internal state has reached a fixed point under a repeated input value. Once every processing element (PE) in the array reports no change, every further cycle of that repeated input is provably redundant and is skipped. The mechanism is correct by construction, not heuristic, and is verified in this repository against an independent dense reference implementation, both on real audio and on randomized synthetic trials.
 
-This project builds a matching engine whose actual workload is paced by a spiking audio front end's own event activity instead of a fixed clock schedule. When the spiking encoder goes quiet because nothing is changing, the matching circuit also goes quiet. When the encoder reports a change, the circuit wakes up and does real work. Nobody has published a keyword spotting chip built this way before. This project both designs that mechanism and proves, through direct hardware simulation on real audio, that it produces exactly the same answer as a conventional design while touching the array far less often.
+On a one-second real speech recording, the matching array needed only 314 of 1,000 possible driven cycles to produce an output identical to a conventional dense, frame-by-frame design, a 68.6% reduction in driven array cycles.
 
-## How this research direction was chosen
+## Problem and Motivation
 
-The project began with a systematic review of five very recent AI accelerator papers, looking for a architectural gap that had not already been filled by other designs. That review is written up in full in `docs/gaps_analysis.md`. It identifies several candidate mechanisms and screens out the ones that already exist in some other published form.
+Dynamic Time Warping is a standard technique for matching a reference template against a streaming input under non-linear temporal alignment, widely used in keyword-spotting and query-by-example audio matching. A hardware DTW array is typically realized as a systolic chain of PEs, one per template position, with one input sample consumed per clock cycle.
 
-Two candidate mechanisms survived that screening. The first candidate proposed an exact incremental update of a spiking attention state. A software only kill test was run on real event camera data before any hardware was built, following the same discipline this whole project uses throughout, test the core assumption cheaply before spending months on RTL. That test found the central assumption did not hold on the dataset tried. The attempt is not described further in this repository because the write up describing it was removed once the direction changed, but the lesson from it shaped how the second candidate was handled, always validate the real premise in software first and never trust a result that has not been checked against an independent reference.
+This design is frame-rate bound: the array performs one full recurrence update per PE on every cycle regardless of whether the input has changed. When the audio front end is a spiking encoder, this is a structural mismatch. Spiking front ends are event-driven by design: they report activity only when a signal crosses a threshold, and are silent otherwise. On real speech, a large fraction of the input stream is therefore a single value held for many consecutive cycles. A conventional DTW array still performs a full update on every one of those cycles, repeatedly recomputing a value that does not change, which is pure overhead relative to the information content of the input.
 
-The second candidate is the subject of this entire repository. It proposes a hardware matching engine that exploits the natural event sparsity of a spiking audio front end, built as a run length aware elastic matching accelerator for keyword spotting. The full plan, phase by phase, along with every experimental result recorded as it happened, is written up in `docs/action_plan.md`. That document is the authoritative, detailed log of the project. This README is a summary and an entry point, not a replacement for it.
+This matters specifically for always-on KWS hardware, where the matching array is active continuously and silence dominates the duty cycle. A mechanism that lets the array go idle during repeated input, while remaining exactly equivalent to the dense computation, directly reduces the number of cycles the array's arithmetic needs to be active.
 
-## The actual mechanism, explained plainly
+## Proposed Architecture
 
-A spiking audio encoder only emits an event when its input changes. Between events, its output stays at a constant level. That means a stream of audio naturally compresses into a sequence of runs, each one a value and how long it lasted, instead of one sample per fixed time step.
+CA-ED-DTW consists of the following components.
 
-A hardware matching engine built as a systolic array, one processing element per template position, can be driven by these runs instead of by individual frames. The key new idea in this project is a simple test each processing element can perform on itself every cycle. It compares what its own stored cost would become this cycle against what it already is. If every processing element in the whole array reports no change at the same moment, the array has reached a fixed point. Because the update rule is a deterministic function of the array's own state and its input, and because the input is being held at a constant value for the length of the current run, nothing further can change until the input itself changes. The rest of that run can be skipped outright with no loss of correctness.
+**Spiking audio feature representation.** A spiking wavelet encoder (`swavelet`, used as the Python-side front end in this repository) converts raw audio into a multi-channel event stream. Each channel's decoded signal level is piecewise constant between events.
 
-This is proven two ways in this repository, not just argued. First, a direct mathematical argument shows why every register that could possibly still be drifting, not only the one register the detector directly checks, is also guaranteed to have already settled by the time the detector fires. Second, and more importantly, a hardware testbench runs two complete copies of the array side by side, one fed the full uncompressed audio one frame at a time, the other fed compressed runs with the early exit active, and compares every single internal register between the two at every run boundary. On the real audio example checked in this repository, that comparison passes at all 138 run boundaries with zero difference. A further 30 randomized trials, with randomly generated templates and streams of varying size, also pass with zero difference every time.
+**Run-length encoding.** The piecewise-constant signal from a chosen channel is encoded into a run-length representation, a sequence of (value, length) pairs, implemented in `model/run_encoder.py` and in hardware in `rtl/src/run_encoder.v`.
 
-## What has been measured, with real numbers
+**DTW matching array.** A systolic array of PEs (`rtl/src/dtw_pe.v`, instantiated by `rtl/src/dtw_array.v`), one per template position, implementing the standard subsequence DTW recurrence with a free-start boundary condition on the input side. Each PE holds a cost register and computes the usual three-way minimum recurrence against its stored template value and its neighbors' state.
 
-On one real one second recording from the Speech Commands dataset, encoded through a real spiking wavelet front end,
+**Run-aware input sequencer.** `rtl/src/run_sequencer.v` consumes (value, length) run events and drives the array's input accordingly, holding the input constant for the duration of a run.
 
-the matching array needs to be actively driven for 314 cycles out of 1000 original audio frames to produce the exact same answer a conventional frame by frame design would produce. That is a measured, hardware verified reduction of about 69 percent in actual array activity.
+**Per-PE convergence detection.** Each PE in `rtl/src/dtw_pe.v` computes a `stable` signal: whether this cycle's recurrence update would leave its own cost register unchanged.
 
-the proposed detector adds about 84 extra logic cells to a processing element that otherwise synthesizes to about 729 cells, and adds zero extra flip flops, confirmed by running the actual Verilog through the open source Yosys synthesis tool rather than estimated by hand.
+**Array-wide fixed-point detection and early termination.** `rtl/src/dtw_array.v` reduces every PE's `stable` signal into a single `all_settled` signal. When the entire array reports `all_settled` simultaneously, the run sequencer terminates the current run early, skipping the remainder of its length with no change to the final result.
 
-what is proven and what remains open is stated honestly throughout this project rather than overstated. The correctness of skipping cycles is proven. The worst case number of cycles needed before the array settles is not bounded for adversarial input data, only shown to be fast in the common case, and the design falls back to running a run's full length rather than ever risking a wrong answer. Real timing closure in picoseconds and real power numbers in watts have not been measured because no licensed cell library or static timing tool was available while this work was done, only relative cell counts from an open source synthesis flow. Explicit clock gating has also not yet been added to the RTL, so the cycle count reduction just described is a proven reduction in useful computation, while the matching reduction in actual power draw still depends on a synthesis tool correctly inferring gating from the existing code, which has not yet been confirmed.
+```mermaid
+flowchart LR
+    A[Raw audio] --> B[Spiking wavelet encoder]
+    B --> C[Run length encoder]
+    C --> D[Run sequencer]
+    D -->|x_in, sample_valid| E[Systolic DTW array]
+    E -->|all_settled| D
+    E --> F[Best match cost]
+```
 
-## Repository layout
+## Key Technical Contribution
+
+Run-length encoding and systolic DTW arrays are both established techniques individually. Neither is presented here as a contribution on its own. The contribution of this work is the convergence-aware early termination mechanism layered on top of them, which is new in the following specific sense: existing run-aware or event-driven matching designs reduce the number of input samples that must be fetched or compared, but still execute a fixed number of recurrence steps per run. CA-ED-DTW instead detects, from the array's own internal state, when further recurrence steps under the current input have become redundant, and stops performing them.
+
+The correctness of this mechanism rests on a deterministic state-transition argument. The array's state update is a pure function S(t+1) = F(S(t), x(t)), with no hidden state and no external nondeterminism. If, at some cycle, every PE's update leaves its own cost register unchanged, and the input value is held constant by the sequencer (which it is, by construction, for the rest of the current run), then applying the same update function to the same state and the same input produces the same result again. By induction, this holds for every remaining cycle of the run.
+
+The array-wide condition is necessary, not a simplification. A single PE's cost register remaining unchanged does not by itself guarantee that PE's other internal state (specifically its stored diagonal predecessor term) will remain unchanged on the next cycle, because that term is derived from the left neighbor's cost register, not from the PE's own. The diagonal term is only guaranteed stable if the left neighbor is simultaneously stable, which is exactly what the array-wide AND-reduction over all PEs' `stable` signals guarantees. A per-PE stability check without this array-wide reduction would not be sufficient to prove correctness.
+
+## Experimental Results
+
+All results below are measured directly from RTL simulation or gate-level synthesis in this repository, not estimated.
+
+| Measurement | Value |
+|---|---|
+| Original dense input length | 1,000 frames |
+| Run-driven array cycles actually needed | 314 cycles |
+| Driven-cycle reduction | 68.6% |
+| Real-audio verification checkpoints | 138 run boundaries, exact match at all 138 |
+| Randomized RTL trials | 30 trials, exact match at all 30 |
+| Baseline PE synthesis (no detector) | 729 cells, 65 flip-flops |
+| Enhanced PE synthesis (with detector) | 813 cells, 65 flip-flops |
+| Detector logic overhead per PE | 84 cells, 0 flip-flops (approximately 11.5% combinational increase) |
+| Array-level 40-input AND reduction | 39 cells, 0 flip-flops |
+| Early-exit sequencer overhead | 8 cells, 0 flip-flops, relative to a run-aware sequencer without early exit |
+
+The real-audio evaluation uses one 1-second Speech Commands recording processed through the spiking wavelet front end described above. The driven-cycle reduction (68.6%) is a measurement of array activity, specifically the number of cycles in which the matching array's registers were updated with a new input value, compared against the number of frames in the uncompressed dense input. It is not a measurement of wall-clock latency, total system throughput, or power. The synthesis figures are gate-level cell and flip-flop counts from the open-source Yosys synthesis flow, mapped to a generic cell library, and do not represent a specific foundry process; no technology-specific timing closure or power measurement has been performed, since no licensed standard-cell library or static timing analysis tool was available during this work.
+
+## Correctness and Verification
+
+Correctness is established using a dual-array methodology rather than relying on the fixed-point argument alone. A dense reference array processes the full, uncompressed input one frame per cycle with no early termination, serving as ground truth. A second array of identical design is driven by the run sequencer from run-length-encoded input, with early termination active. After each run completes, every PE's internal cost register is compared directly between the two arrays, not just the final output.
+
+On the real-audio example, this comparison was performed at all 138 run boundaries present in the test stream, with an exact match at every checkpoint. A second, independent randomized test generates 30 trials with randomly sized templates (3 to 15 runs) and streams (10 to 40 runs) and random values, repeating the same dual-array register-level comparison; all 30 trials matched exactly.
+
+This testing demonstrates exact agreement on the cases evaluated and is supported by the deterministic state-transition argument above. It does not constitute a formal, exhaustive proof covering all possible inputs, and no model-checking or formal equivalence tool was used to verify the design.
+
+## Implementation and Repository Structure
 
 ```
 docs/
-    gaps_analysis.md    the original five paper review that started this project
-    action_plan.md      the complete phase by phase plan and results log
+    gaps_analysis.md
+    action_plan.md
 
 model/
-    run_encoder.py            turns a spiking signal into runs, the python reference
-    run_dtw.py                 a plain, brute force elastic matching reference
-    run_length_dtw.py          an exact elastic matching algorithm that works directly on runs
-    run_trie.py                 an exploratory sharing mechanism, tried and found not worth keeping
-    confidence_controller.py    an exploratory adaptive control idea, also tried and not kept
-    experiments/                 the scripts used to run the early go or no go checks
-    requirements.txt             exact python package versions this project depends on
+    run_encoder.py             Python reference: signal to run-length encoding
+    run_dtw.py                 Dense (brute-force) DTW reference implementation
+    run_length_dtw.py          Closed-form DTW computed directly on run-length data
+    run_trie.py                Exploratory mechanism, not part of the core architecture
+    confidence_controller.py   Exploratory mechanism, not part of the core architecture
+    experiments/               Exploratory and evaluation scripts
+    requirements.txt           Python dependencies
 
 rtl/
-    src/        the actual hardware design files
-    tb/         the testbenches that check each design file against the python reference
-    fixtures/   small real audio derived test data the testbenches read
-    tools/      the script that regenerates the fixtures from raw audio
-    synth_experiments/   small variant designs built only to measure logic overhead
-    stress/     a script that builds and runs many randomized hardware trials
+    src/
+        run_encoder.v          Hardware run-length encoder
+        dtw_pe.v               Single DTW processing element, with convergence detector
+        dtw_array.v            Systolic array of PEs, with array-wide fixed-point detection
+        run_sequencer.v        Run-driven input sequencer with early termination
+    tb/                        Verilog testbenches, one per source module
+    fixtures/                  Real-audio-derived test vectors used by the testbenches
+    tools/
+        generate_test_vectors.py   Regenerates fixtures from raw audio
+    synth_experiments/         Minimal variant designs used to isolate synthesis overhead
+    stress/
+        generate_and_run_stress_tests.py   Randomized RTL trial generator and runner
 ```
 
-Two of the python files under `model`, `run_trie.py` and `confidence_controller.py`, describe ideas that were explored as possible extra contributions, tested honestly, and dropped because they did not meet their own bar. They are kept in the repository because the full project history matters, and `docs/action_plan.md` explains exactly what was tried and why each one was set aside.
+`run_trie.py` and `confidence_controller.py` implement mechanisms that were evaluated and are not part of the architecture described above; they are retained in the repository for completeness but are not used by the RTL.
 
-## Setting up the python environment
+## Reproducing Results
 
-A python virtual environment is expected under `model/venv`, which is intentionally not committed to version control since it is large and fully reproducible.
+### Python environment
 
 ```
 cd model
@@ -72,7 +121,9 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The real Speech Commands audio used by the tests in this project is also not committed, since it is third party data and fairly large. It can be fetched directly from Google's own hosting.
+### Test data
+
+The real-audio test fixtures in `rtl/fixtures/` are already committed to this repository. Regenerating them from raw audio requires the Speech Commands subset used during development:
 
 ```
 cd model
@@ -81,18 +132,14 @@ curl -L -o data/mini_speech_commands.zip https://storage.googleapis.com/download
 cd data && unzip mini_speech_commands.zip
 ```
 
-## Regenerating the hardware test fixtures
-
-The Verilog testbenches under `rtl/tb` read small text files under `rtl/fixtures` as their golden reference data. Those files are committed to this repository already so the testbenches can be run immediately, but if the raw audio handling ever changes, they can be rebuilt from scratch.
-
 ```
 source model/venv/bin/activate
 python3 rtl/tools/generate_test_vectors.py
 ```
 
-## Running the hardware simulations
+### RTL simulation
 
-Every testbench is plain Verilog, checked with the free Icarus Verilog simulator. All three can be run from the `rtl` directory.
+Each testbench can be run independently with Icarus Verilog from the `rtl/` directory:
 
 ```
 cd rtl
@@ -101,20 +148,16 @@ iverilog -o /tmp/sim.out src/dtw_pe.v src/dtw_array.v tb/dtw_array_tb.v && vvp /
 iverilog -o /tmp/sim.out src/dtw_pe.v src/dtw_array.v src/run_sequencer.v tb/run_sequencer_tb.v && vvp /tmp/sim.out
 ```
 
-Each one prints a clear pass or fail result along with the specific numbers it checked.
-
-## Running the randomized hardware stress test
+### Randomized RTL trials
 
 ```
 source model/venv/bin/activate
 python3 rtl/stress/generate_and_run_stress_tests.py
 ```
 
-This builds thirty random template and stream pairs of varying size, runs each one through both the conventional array and the proposed array in direct simulation, and reports how many trials match exactly.
+### Synthesis overhead comparison
 
-## Reproducing the logic overhead comparison
-
-The small design variants under `rtl/synth_experiments` exist purely so the real overhead of the new detector logic could be measured instead of guessed. With Yosys installed,
+Requires Yosys:
 
 ```
 cd rtl
@@ -122,12 +165,10 @@ yosys -p "read_verilog synth_experiments/dtw_pe_baseline.v; synth -top dtw_pe_ba
 yosys -p "read_verilog src/dtw_pe.v; synth -top dtw_pe; stat"
 ```
 
-Comparing the cell counts in the two reports gives the real added cost of the detector logic on its own.
+## Limitations
 
-## Current state of the project and what is next
+The architecture has been evaluated on one real audio recording and on randomized synthetic data; evaluation across a larger and more diverse audio dataset has not yet been performed. Technology-specific timing closure and power measurement have not been performed; the synthesis results reported above are gate-level cell counts from a generic, non-technology-mapped synthesis flow. The measured driven-cycle reduction is a reduction in array activity, not an established reduction in energy or power; realizing an energy benefit from the reported cycle reduction depends on clock-gating behavior that has not yet been confirmed in either the RTL or a target synthesis flow. The worst-case number of cycles before the array reaches a fixed point is not bounded for adversarial input; the mechanism falls back to executing a run's full length in that case, preserving correctness but not guaranteeing a speedup.
 
-The core novel mechanism is designed, implemented in Verilog, and proven correct against a software reference on real audio, both for a single representative example and across many randomized trials. A smaller sequencer that drives runs into the array and consults the detector to decide when to stop early is also implemented and proven correct the same way.
+## License
 
-What remains before this becomes a finished, submittable paper is recorded in full in `docs/action_plan.md` and currently includes adding a bounded search window and an early abandon rule to the matching array, adding a path for a user to record and add their own keyword on the device itself, full formal and randomized verification beyond what has been done so far, and finally mapping the design to a real FPGA board with measured, not estimated, power and timing, which is the only way the energy claim in this project can become fully trustworthy rather than partly trustworthy.
-
-Anyone picking this project up should start by reading `docs/action_plan.md` in full. It is the real record of every decision made and every result found, in the order it happened, including the mistakes that were caught along the way and how they were caught. This README only summarizes it.
+This project is licensed under the Apache License, Version 2.0. See `LICENSE` for the full text. Every source file carries the corresponding copyright and license header.

@@ -1,7 +1,21 @@
+# Copyright 2026 Dinitha Wijewardhana
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """
-Phase 1 go/no-go kill test on real Speech Commands audio (mini_speech_commands subset).
-Audio is decimated to 1 kHz to keep the O(n*m) dense DTW reference tractable in
-Python, which discards speech energy above roughly 500 Hz as an accepted limitation.
+Runs a phase 1 go/no-go kill test on real Speech Commands audio (mini_speech_commands subset).
+Decimates audio to 1 kHz to keep the O(n*m) dense DTW reference tractable in Python,
+discarding speech energy above roughly 500 Hz as an accepted limitation.
 """
 
 import glob
@@ -21,9 +35,9 @@ from confidence_controller import ConfidenceAdaptiveController
 
 DATA_ROOT = "data/mini_speech_commands"
 CLASSES = ["down", "go", "left", "no", "right", "stop", "up", "yes"]
-TARGET_SR = 1000  # decimated rate, see module docstring
+TARGET_SR = 1000
 N_CHANNELS = 16
-N_TEMPLATES_PER_CLASS = 2   # small by design, this is a sanity check, not exhaustive eval
+N_TEMPLATES_PER_CLASS = 2
 N_TEST_STREAMS_PER_CLASS = 2
 DELTAS = [0, 1, 2, 4]
 
@@ -33,7 +47,7 @@ def load_and_decimate(path, target_sr=TARGET_SR):
     factor = sr // target_sr
     assert sr % target_sr == 0, f"sample rate {sr} not evenly divisible by target {target_sr}"
     decimated = decimate(data.astype(np.float64), factor, ftype="fir", zero_phase=True)
-    decimated = decimated / (np.abs(decimated).max() + 1e-9)  # normalize to [-1, 1]
+    decimated = decimated / (np.abs(decimated).max() + 1e-9)
     return jnp.array(decimated)
 
 
@@ -62,8 +76,8 @@ def main():
     print(f"\nEncoding {N_TEMPLATES_PER_CLASS} template(s) + {N_TEST_STREAMS_PER_CLASS} "
           f"test stream(s) per class at {TARGET_SR} Hz, {N_CHANNELS} channels...")
     t0 = time.time()
-    templates = {}   # cls -> list of (spike_pos, spike_neg) raw arrays
-    test_streams = {}  # cls -> list of (spike_pos, spike_neg)
+    templates = {}
+    test_streams = {}
     for cls in CLASSES:
         templates[cls] = []
         test_streams[cls] = []
@@ -77,7 +91,6 @@ def main():
             test_streams[cls].append((sp, sn))
     print(f"Encoding done in {time.time() - t0:.1f}s.")
 
-    # Report activity per channel so a dead channel (zero spikes) is visible, not silent.
     all_activity = np.zeros(N_CHANNELS)
     for cls in CLASSES:
         for sp, sn in templates[cls]:
@@ -89,7 +102,7 @@ def main():
               f"excluded from the representative-channel choice below.")
 
     print("\n=== Phase 1a: run-length vs. frame-based (real audio) ===")
-    template_channel = {}  # cls -> active channel index, fixed per class for consistency
+    template_channel = {}
     for cls in CLASSES:
         sp0, sn0 = templates[cls][0]
         template_channel[cls] = pick_active_channel(sp0, sn0)
@@ -121,7 +134,7 @@ def main():
               f"mean relative DTW-cost increase vs delta=0={np.mean(rel_cost_increases):+.2%}")
 
     print(f"\n=== Phase 1b: trie-sharing across {len(CLASSES) * N_TEMPLATES_PER_CLASS} real templates ===")
-    trie = RunPrefixTrie(eps=1)  # small tolerance, real audio levels rarely match exactly
+    trie = RunPrefixTrie(eps=1)
     for cls in CLASSES:
         ch = template_channel[cls]
         for i, (sp, sn) in enumerate(templates[cls]):

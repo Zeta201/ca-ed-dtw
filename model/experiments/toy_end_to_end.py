@@ -1,6 +1,20 @@
+# Copyright 2026 Dinitha Wijewardhana
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """
-Toy end-to-end pipeline check for Phase 0 Gate 0. One clip, one synthetic
-tone burst, confirms every module runs and produces sane numbers before Phase 1.
+Runs a toy end-to-end pipeline check for Phase 0 Gate 0, using one clip and one
+synthetic tone burst to confirm every module runs and produces sane numbers before Phase 1.
 """
 
 import jax.numpy as jnp
@@ -20,8 +34,6 @@ def make_tone_burst(key, t_start, t_end, freq, dt, duration):
 
 
 def encode_signal(wav, signal):
-    # Signal is 1D [T]. The wavelet applies its own n_channels filterbank internally,
-    # returning [n_channels, T]. It is not driven by an input batch dim.
     spikes = wav.get_spike_trains(wav.params, signal)
     return np.array(spikes["spike_trains_pos"]), np.array(spikes["spike_trains_neg"])
 
@@ -30,14 +42,11 @@ def main():
     dt = 0.001
     wav = swavelet.SpikingDoTWavelet(n_channels=8, dt=dt)
 
-    # The "template" is a short two-tone burst, standing in for one keyword's acoustic shape.
     template_signal = make_tone_burst(None, 0.0, 0.15, 6.0, dt, 0.2)
     spike_pos_t, spike_neg_t = encode_signal(wav, template_signal)
     template_runs = encode_all_channels(spike_pos_t, spike_neg_t, delta=0)[0]
     print(f"[template] frames={template_signal.shape[0]}  runs(delta=0)={len(template_runs)}")
 
-    # The "stream" is silence, then the burst, then silence, a toy stand-in for one
-    # keyword occurrence in a continuous audio stream.
     pre_silence = jnp.zeros(int(0.3 / dt))
     post_silence = jnp.zeros(int(0.3 / dt))
     stream_signal = jnp.concatenate([pre_silence, template_signal, post_silence])

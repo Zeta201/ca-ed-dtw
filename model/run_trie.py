@@ -1,15 +1,28 @@
-"""Run-prefix trie for multi-template shared computation. Templates share a
-node by run value only, not length, since DTW already tolerates duration
-differences."""
+# Copyright 2026 Dinitha Wijewardhana
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Implements a run-prefix trie for multi-template shared computation, sharing
+a node by run value only, not length, since DTW already tolerates duration differences."""
 
 from dataclasses import dataclass, field
 
 
 @dataclass
 class TrieNode:
-    value: int = None          # quantized run value this node represents (None for root)
-    children: dict = field(default_factory=dict)  # quantized_value -> TrieNode
-    template_ids: set = field(default_factory=set)  # which templates pass through this node
+    value: int = None
+    children: dict = field(default_factory=dict)
+    template_ids: set = field(default_factory=set)
     depth: int = 0
 
 
@@ -23,8 +36,8 @@ class RunPrefixTrie:
         return round(value / (2 * self.eps + 1)) if self.eps > 0 else value
 
     def insert(self, template_id, run_values):
-        """run_values holds per-run quantized levels for one template's channel. For
-        multi-channel, concatenate a channel tag into the value."""
+        """Inserts one template's run_values, the per-run quantized levels for its channel.
+        For multi-channel, concatenate a channel tag into the value."""
         self.n_templates += 1
         node = self.root
         node.template_ids.add(template_id)
@@ -36,7 +49,7 @@ class RunPrefixTrie:
             node.template_ids.add(template_id)
 
     def node_count(self):
-        """Total trie nodes excluding root, the 'unique work' denominator."""
+        """Counts trie nodes excluding root, the unique-work denominator."""
         count = 0
         stack = [self.root]
         while stack:
@@ -47,8 +60,8 @@ class RunPrefixTrie:
         return count
 
     def independent_work_units(self):
-        """Per-run work if every template were matched independently (sum of
-        each template's run-sequence length)."""
+        """Computes per-run work if every template were matched independently, the
+        sum of each template's run-sequence length."""
         total = 0
         stack = [self.root]
         while stack:
@@ -59,7 +72,7 @@ class RunPrefixTrie:
         return total
 
     def compute_reduction(self):
-        """Fraction of per-run work saved by trie sharing vs independent
+        """Computes the fraction of per-run work saved by trie sharing vs independent
         per-template matching. Returns (independent_units, trie_nodes, reduction_fraction)."""
         independent = self.independent_work_units()
         shared = self.node_count()
@@ -69,14 +82,11 @@ class RunPrefixTrie:
 
 def self_test():
     trie = RunPrefixTrie(eps=0)
-    # Two templates sharing a 2-run prefix, then diverging.
     trie.insert("keyword_A", [10, 10, 30])
     trie.insert("keyword_B", [10, 10, 50, 50])
-    # A completely different template, no sharing at all.
     trie.insert("keyword_C", [99, 1, 2])
 
     independent, shared, reduction = trie.compute_reduction()
-    # A has 3 runs, B has 4, C has 3, for 10 total independent work units.
     assert independent == 10, f"expected 10 independent work units, got {independent}"
 
     assert shared == 8, f"expected 8 trie nodes, got {shared}"
