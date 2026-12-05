@@ -6,7 +6,7 @@ CA-ED-DTW is a hardware architecture for elastic time-series matching that elimi
 
 The architecture combines run-length encoding of the input stream with a systolic Dynamic Time Warping (DTW) matching array, and adds a new mechanism on top of both: a distributed, array-wide convergence detector that proves, cycle by cycle, when the array's internal state has reached a fixed point under a repeated input value. Once every processing element (PE) in the array reports no change, every further cycle of that repeated input is provably redundant and is skipped. The mechanism is correct by construction, not heuristic, and is verified in this repository against an independent dense reference implementation, both on real audio and on randomized synthetic trials.
 
-On a one-second real speech recording, the matching array needed only 314 of 1,000 possible driven cycles to produce an output identical to a conventional dense, frame-by-frame design, a 68.6% reduction in driven array cycles.
+On a one-second real speech recording, the matching array needed only 452 of 1,000 possible driven cycles to produce an output identical to a conventional dense, frame-by-frame design, a 45.2% reduction in driven array cycles.
 
 ## Problem and Motivation
 
@@ -57,8 +57,8 @@ All results below are measured directly from RTL simulation or gate-level synthe
 | Measurement | Value |
 |---|---|
 | Original dense input length | 1,000 frames |
-| Run-driven array cycles actually needed | 314 cycles |
-| Driven-cycle reduction | 68.6% |
+| Run-driven array cycles actually needed | 452 cycles |
+| Driven-cycle reduction | 45.2% |
 | Real-audio verification checkpoints | 138 run boundaries, exact match at all 138 |
 | Randomized RTL trials | 30 trials, exact match at all 30 |
 | Baseline PE synthesis (no detector) | 729 cells, 65 flip-flops |
@@ -67,7 +67,7 @@ All results below are measured directly from RTL simulation or gate-level synthe
 | Array-level 40-input AND reduction | 39 cells, 0 flip-flops |
 | Early-exit sequencer overhead | 8 cells, 0 flip-flops, relative to a run-aware sequencer without early exit |
 
-The real-audio evaluation uses one 1-second Speech Commands recording processed through the spiking wavelet front end described above. The driven-cycle reduction (68.6%) is a measurement of array activity, specifically the number of cycles in which the matching array's registers were updated with a new input value, compared against the number of frames in the uncompressed dense input. It is not a measurement of wall-clock latency, total system throughput, or power. The synthesis figures are gate-level cell and flip-flop counts from the open-source Yosys synthesis flow, mapped to a generic cell library, and do not represent a specific foundry process; no technology-specific timing closure or power measurement has been performed, since no licensed standard-cell library or static timing analysis tool was available during this work.
+The real-audio evaluation uses one 1-second Speech Commands recording processed through the spiking wavelet front end described above. The driven-cycle reduction (45.2%) is a measurement of array activity, specifically the number of cycles in which the matching array's registers were updated with a new input value, compared against the number of frames in the uncompressed dense input. It is not a measurement of wall-clock latency, total system throughput, or power. The synthesis figures are gate-level cell and flip-flop counts from the open-source Yosys synthesis flow, mapped to a generic cell library, and do not represent a specific foundry process; no technology-specific timing closure or power measurement has been performed, since no licensed standard-cell library or static timing analysis tool was available during this work.
 
 ## Correctness and Verification
 

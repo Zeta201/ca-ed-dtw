@@ -137,6 +137,8 @@ module run_sequencer_tb;
             seq_run_value  = run_v;
             seq_run_length = run_l;
             @(posedge clk); #1;
+   
+            if (seq_cycle_pulse) total_driven_cycles = total_driven_cycles + 1;
             seq_run_valid = 0;
 
             for (i = 0; i < run_l; i = i + 1) begin
