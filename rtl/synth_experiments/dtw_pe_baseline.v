@@ -1,0 +1,50 @@
+// Baseline variant of dtw_pe.v with no stable/convergence-detection output,
+// used to measure the synthesis cost of that early-exit logic.
+module dtw_pe_baseline #(
+    parameter COST_WIDTH = 24,
+    parameter VALUE_WIDTH = 16
+)(
+    input  wire                      clk,
+    input  wire                      rst_n,
+    input  wire                      is_first,
+    input  wire signed [VALUE_WIDTH-1:0] template_value,
+    input  wire                      valid_in,
+    input  wire signed [VALUE_WIDTH-1:0] x_in,
+    input  wire        [COST_WIDTH-1:0]  cost_left_in,
+    output reg                           valid_out,
+    output reg  signed [VALUE_WIDTH-1:0] x_out,
+    output reg         [COST_WIDTH-1:0]  cost_reg
+);
+    localparam [COST_WIDTH-1:0] INF = {COST_WIDTH{1'b1}};
+    reg [COST_WIDTH-1:0] diag_reg;
+    wire [VALUE_WIDTH-1:0] abs_diff = (x_in > template_value) ? (x_in - template_value) : (template_value - x_in);
+    wire [COST_WIDTH-1:0]  d        = {{(COST_WIDTH-VALUE_WIDTH){1'b0}}, abs_diff};
+    wire [COST_WIDTH-1:0] left_val = is_first ? {COST_WIDTH{1'b0}} : cost_left_in;
+    wire [COST_WIDTH-1:0] diag_val = is_first ? {COST_WIDTH{1'b0}} : diag_reg;
+    function [COST_WIDTH-1:0] min3;
+        input [COST_WIDTH-1:0] a, b, c;
+        reg   [COST_WIDTH-1:0] m;
+        begin
+            m = (a < b) ? a : b;
+            m = (m < c) ? m : c;
+            min3 = m;
+        end
+    endfunction
+    wire [COST_WIDTH-1:0] chosen_min = min3(cost_reg, left_val, diag_val);
+    wire [COST_WIDTH-1:0] new_cost   = (chosen_min == INF) ? INF : (chosen_min + d);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            cost_reg  <= INF;
+            diag_reg  <= INF;
+            x_out     <= {VALUE_WIDTH{1'b0}};
+            valid_out <= 1'b0;
+        end else begin
+            valid_out <= valid_in;
+            if (valid_in) begin
+                diag_reg <= left_val;
+                cost_reg <= new_cost;
+                x_out    <= x_in;
+            end
+        end
+    end
+endmodule

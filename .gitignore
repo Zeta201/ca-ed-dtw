@@ -1,0 +1,21 @@
+# Python environment and caches
+model/venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Downloaded or extracted datasets, never committed, documented in the README
+# instead so anyone can re-download them
+model/data/
+
+# Compiled simulation binaries, always regenerated from source with iverilog
+*.out
+*.vcd
+
+# Generated test vectors and stress test trials, reproducible from the
+# generator scripts in rtl/tools/ and rtl/stress/
+rtl/stress/t*/
+
+# OS and editor junk
+.DS_Store
+*.swp
