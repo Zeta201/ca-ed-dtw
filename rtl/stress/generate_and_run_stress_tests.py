@@ -121,7 +121,11 @@ module stress_tb;
         for (r=0;r<NUM_RUNS;r=r+1) begin
             scan_ok = $fscanf(runs_file, "%d %d", run_v, run_l);
             @(negedge clk); seq_run_valid=1; seq_run_value=run_v; seq_run_length=run_l;
-            @(posedge clk); #1; seq_run_valid=0;
+            @(posedge clk); #1;
+            // run_sequencer fires the run's first cycle_pulse on this same edge;
+            // it must be counted here or every run's first driven cycle is lost.
+            if (seq_cycle_pulse) total_driven_cycles=total_driven_cycles+1;
+            seq_run_valid=0;
 
             for (i=0;i<run_l;i=i+1) begin
                 feed_one_dense_frame;
