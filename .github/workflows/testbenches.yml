@@ -1,0 +1,58 @@
+name: Testbenches
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rtl-testbenches:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: run_encoder_tb
+        working-directory: rtl
+        run: |
+          iverilog -o /tmp/run_encoder.out src/run_encoder.v tb/run_encoder_tb.v
+          vvp /tmp/run_encoder.out | tee /tmp/run_encoder.log
+          grep -q "RESULT: PASS" /tmp/run_encoder.log
+
+      - name: dtw_array_tb
+        working-directory: rtl
+        run: |
+          iverilog -o /tmp/dtw_array.out src/dtw_pe.v src/dtw_array.v tb/dtw_array_tb.v
+          vvp /tmp/dtw_array.out | tee /tmp/dtw_array.log
+          grep -q "RESULT: PASS" /tmp/dtw_array.log
+
+      - name: run_sequencer_tb
+        working-directory: rtl
+        run: |
+          iverilog -o /tmp/run_sequencer.out src/dtw_pe.v src/dtw_array.v src/run_sequencer.v tb/run_sequencer_tb.v
+          vvp /tmp/run_sequencer.out | tee /tmp/run_sequencer.log
+          grep -q "RESULT: PASS" /tmp/run_sequencer.log
+
+  randomized-stress-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install numpy
+
+      - name: Run randomized stress test
+        working-directory: rtl/stress
+        run: |
+          python3 generate_and_run_stress_tests.py | tee /tmp/stress.log
+          ! grep -q "PROBLEM" /tmp/stress.log
